@@ -9,67 +9,73 @@
       "name": "open-router.audio",
       "type": "com.cn.llm.config.OpenRouterConfig$Audio",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Audio getAudio() "
+      "sourceMethod": "getAudio()"
     },
     {
       "name": "open-router.chat",
       "type": "com.cn.llm.config.OpenRouterConfig$Chat",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Chat getChat() "
+      "sourceMethod": "getChat()"
+    },
+    {
+      "name": "open-router.mcp",
+      "type": "com.cn.llm.config.OpenRouterConfig$Mcp",
+      "sourceType": "com.cn.llm.config.OpenRouterConfig",
+      "sourceMethod": "getMcp()"
     },
     {
       "name": "open-router.plugins",
       "type": "com.cn.llm.config.OpenRouterConfig$Plugins",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Plugins getPlugins() "
+      "sourceMethod": "getPlugins()"
     },
     {
       "name": "open-router.plugins.file-parser",
       "type": "com.cn.llm.config.OpenRouterConfig$Plugins$FileParser",
       "sourceType": "com.cn.llm.config.OpenRouterConfig$Plugins",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Plugins.FileParser getFileParser() "
+      "sourceMethod": "getFileParser()"
     },
     {
       "name": "open-router.plugins.file-parser.pdf",
       "type": "com.cn.llm.config.OpenRouterConfig$Plugins$FileParser$Pdf",
       "sourceType": "com.cn.llm.config.OpenRouterConfig$Plugins$FileParser",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Plugins.FileParser.Pdf getPdf() "
+      "sourceMethod": "getPdf()"
     },
     {
       "name": "open-router.plugins.web",
       "type": "com.cn.llm.config.OpenRouterConfig$Plugins$Web",
       "sourceType": "com.cn.llm.config.OpenRouterConfig$Plugins",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Plugins.Web getWeb() "
+      "sourceMethod": "getWeb()"
     },
     {
       "name": "open-router.reasoning",
       "type": "com.cn.llm.config.OpenRouterConfig$Reasoning",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Reasoning getReasoning() "
+      "sourceMethod": "getReasoning()"
     },
     {
       "name": "open-router.remote-registry",
       "type": "com.cn.llm.config.OpenRouterConfig$RemoteRegistry",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.RemoteRegistry getRemoteRegistry() "
+      "sourceMethod": "getRemoteRegistry()"
     },
     {
       "name": "open-router.remote-registry.auto",
       "type": "com.cn.llm.config.OpenRouterConfig$Auto",
       "sourceType": "com.cn.llm.config.OpenRouterConfig$RemoteRegistry",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Auto getAuto() "
+      "sourceMethod": "getAuto()"
     },
     {
       "name": "open-router.truncation",
       "type": "com.cn.llm.config.OpenRouterConfig$Truncation",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Truncation getTruncation() "
+      "sourceMethod": "getTruncation()"
     },
     {
       "name": "open-router.upload",
       "type": "com.cn.llm.config.OpenRouterConfig$Upload",
       "sourceType": "com.cn.llm.config.OpenRouterConfig",
-      "sourceMethod": "public com.cn.llm.config.OpenRouterConfig.Upload getUpload() "
+      "sourceMethod": "getUpload()"
     }
   ],
   "properties": [
@@ -114,6 +120,18 @@
       "type": "java.lang.Integer",
       "description": "连接超时时间（毫秒）",
       "sourceType": "com.cn.llm.config.OpenRouterConfig"
+    },
+    {
+      "name": "open-router.mcp.enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用 MCP",
+      "sourceType": "com.cn.llm.config.OpenRouterConfig$Mcp"
+    },
+    {
+      "name": "open-router.mcp.servers",
+      "type": "java.util.List<com.cn.llm.config.OpenRouterConfig$McpServer>",
+      "description": "MCP Server 列表",
+      "sourceType": "com.cn.llm.config.OpenRouterConfig$Mcp"
     },
     {
       "name": "open-router.plugins.file-parser.enabled",

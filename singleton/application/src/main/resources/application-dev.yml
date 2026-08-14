@@ -146,6 +146,13 @@ open-router:
   reasoning:
     enabled: false
     max-tokens: 2000
+  # MCP 配置
+  mcp:
+    enabled: true
+    servers:
+      - name: "local-tools"
+        url: "http://localhost:3100"
+        enabled: true
   # 上传限制配置
   upload:
     max-attachment-count: 8 # 附件数量限制

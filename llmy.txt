@@ -1,3 +1,34 @@
+1.0.前置
+1. 初始化数据库
+用 DataGrip 连接 MySQL，先执行建表 SQL：
+
+
+singleton\.sql\table.sql      -- 基础表
+singleton\.sql\memory.sql     -- 长期记忆表 user_memory
+2. 启动后端
+
+cd singleton
+mvn clean package -DskipTests
+java -jar application/target/application-1.0-SNAPSHOT.jar
+后端运行在 http://localhost:9000/api
+
+默认管理员账号：admin@example.com / admin123
+
+3. 启动前端
+
+cd vue
+npm install        # 首次运行
+npm run dev
+前端运行在 **http://localhost:5173**（Vite 默认，已配置代理到后端）
+
+4. 启动 MCP Server（可选，测试 Function Calling 用）
+
+cd mcp-server
+npm install         # 首次运行
+node server.js
+MCP Server 运行在 **http://localhost:3100**，提供 mcp_weather 和 mcp_text_stats 两个测试工具。
+
+2.0.后置---------------------------------------------------------------------------------------------------------------------------------------------------------------
 2.启动rides
 
 3. 启动前端
@@ -8,6 +39,7 @@ npm run dev
 
 4. 登录
 访问 http://localhost:8080，用管理员账号登录：
+或http://localhost:8080/ai/chat
 
 邮箱：admin@example.com
 密码：admin123

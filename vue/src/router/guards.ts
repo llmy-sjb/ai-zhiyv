@@ -6,7 +6,7 @@ import { Role } from '@/enums/user'
 // 白名单路由 - 不需要登录就可以访问的路由
 const WHITE_LIST_ROUTES = [
   '/',
-  '/comfyui'
+  '/ai/chat'
 ]
 
 // 检查路由是否在白名单中

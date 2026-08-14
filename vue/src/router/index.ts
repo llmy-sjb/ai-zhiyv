@@ -3,7 +3,6 @@ import type { RouteRecordRaw } from 'vue-router'
 import { setupRouterGuards } from './guards'
 
 import MainLayout from '@/layouts/MainLayout.vue'
-import ComfyUIPage from '@/views/comfyui/index.vue' // 确保ComfyUI页面路径正确
 import WorksPage from '@/views/works/index.vue' // 添加作品页面
 import ProfilePage from '@/views/profile/index.vue' // 添加个人中心页面
 // AI功能页面
@@ -19,21 +18,16 @@ const routes: Array<RouteRecordRaw> = [
     children: [
       {
         path: '',
-        redirect: '/comfyui'
-      },
-      {
-        path: 'comfyui',
-        component: ComfyUIPage,
-        meta: { requiresAuth: false }
+        redirect: '/ai/chat'
       },
       {
         path: 'works',
         component: WorksPage,
-        meta: { 
+        meta: {
           requiresAuth: true,
           backButton: {
             show: true,
-            to: '/comfyui',
+            to: '/ai/chat',
             text: '返回主页'
           },
           title: '我的作品'
@@ -42,7 +36,7 @@ const routes: Array<RouteRecordRaw> = [
       {
         path: 'profile',
         component: ProfilePage,
-        meta: { 
+        meta: {
           requiresAuth: true,
           title: '个人中心'
         }
@@ -50,11 +44,11 @@ const routes: Array<RouteRecordRaw> = [
       {
         path: 'ai/chat',
         component: AIChatPage,
-        meta: { 
+        meta: {
           hideSidebar: true,  // 这个页面不显示左侧菜单
           backButton: {
             show: true,
-            to: '/comfyui',
+            to: '/ai/chat',
             text: '返回'
           },
           title: 'AI聊天'
@@ -63,7 +57,7 @@ const routes: Array<RouteRecordRaw> = [
       {
         path: 'system',
         component: SystemPage,
-        meta: { 
+        meta: {
           requiresAuth: true,
           requiresAdmin: true, // 需要管理员权限
           title: '系统管理'

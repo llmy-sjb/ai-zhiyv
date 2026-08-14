@@ -74,9 +74,32 @@ public class OpenRouterConfig {
 	private Upload upload = new Upload();
 
 	/**
+	 * MCP 配置
+	 */
+	private Mcp mcp = new Mcp();
+
+	/**
 	 * 聊天配置
 	 */
 	private Chat chat = new Chat();
+
+	@Data
+	public static class Mcp {
+		/** 是否启用 MCP */
+		private Boolean enabled = false;
+		/** MCP Server 列表 */
+		private java.util.List<McpServer> servers = java.util.Collections.emptyList();
+	}
+
+	@Data
+	public static class McpServer {
+		/** Server 名称 */
+		private String name;
+		/** 连接 URL */
+		private String url;
+		/** 是否启用 */
+		private Boolean enabled = true;
+	}
 
 	@Data
 	public static class Reasoning {

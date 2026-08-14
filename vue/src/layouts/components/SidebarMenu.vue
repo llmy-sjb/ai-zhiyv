@@ -10,7 +10,6 @@ import { Role } from '@/enums/user'
 const { t } = useI18n()
 
 // 导入所有SVG图标
-import CreativeIcon from '@/assets/svg/creative.svg'
 import AssetsIcon from '@/assets/svg/assets.svg'
 import ProfileIcon from '@/assets/svg/profile.svg'
 import ChatIcon from '@/assets/svg/chatIcon.svg'
@@ -41,24 +40,17 @@ interface MenuSection {
 const menuSections = computed<MenuSection[]>(() => [
   {
     items: [
-      { 
-        id: 'comfyui', 
-        title: t('layouts.sidebar.menu.onlineGeneration'), 
-        route: '/comfyui', 
-        icon: CreativeIcon, 
-        description: t('layouts.sidebar.menu.onlineGenerationDesc')
+      {
+        id: 'works',
+        title: t('layouts.sidebar.menu.myWorks'),
+        route: '/works',
+        icon: AssetsIcon
       },
-      { 
-        id: 'works', 
-        title: t('layouts.sidebar.menu.myWorks'), 
-        route: '/works', 
-        icon: AssetsIcon 
-      },
-      { 
-        id: 'profile', 
-        title: t('layouts.sidebar.menu.profile'), 
-        route: '/profile', 
-        icon: ProfileIcon 
+      {
+        id: 'profile',
+        title: t('layouts.sidebar.menu.profile'),
+        route: '/profile',
+        icon: ProfileIcon
       },
     ]
   },
@@ -119,7 +111,7 @@ const getActiveItemFromRoute = (currentPath: string) => {
       }
     }
   }
-  return 'comfyui' // 默认激活第一个
+  return 'chat' // 默认激活 AI 聊天
 }
 
 // 计算当前激活的菜单项

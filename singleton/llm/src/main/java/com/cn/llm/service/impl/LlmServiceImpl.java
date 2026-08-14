@@ -11,6 +11,10 @@ import com.cn.llm.dto.SubmitMessageDto;
 import com.cn.llm.excepitons.LlmException;
 import com.cn.llm.registry.RemoteRegistryStore;
 import com.cn.llm.service.LlmService;
+import com.cn.llm.skills.SkillRegistry;
+import com.cn.llm.skills.ToolCallExecutor;
+import com.cn.llm.skills.dto.ToolDefinition;
+import com.cn.llm.memory.MemoryService;
 import io.netty.channel.ChannelOption;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import lombok.extern.slf4j.Slf4j;
@@ -56,21 +60,31 @@ public class LlmServiceImpl implements LlmService {
     private final RemoteRegistryStore remoteRegistryStore;
     private final UploadUtil uploadUtil;
     private final RedisUtils redisUtils;
+    private final SkillRegistry skillRegistry;
+    private final ToolCallExecutor toolCallExecutor;
+    private final MemoryService memoryService;
 
     private final ThreadLocal<java.util.List<java.util.Map<String, Object>>> imagesBufferThreadLocal = ThreadLocal.withInitial(java.util.ArrayList::new);
     private final ThreadLocal<java.util.List<java.util.Map<String, Object>>> citationsBufferThreadLocal = ThreadLocal.withInitial(java.util.ArrayList::new);
     private final ThreadLocal<Integer> imagePlaceholderCountThreadLocal = ThreadLocal.withInitial(() -> 0);
+    private final ThreadLocal<java.util.List<ToolCallExecutor.ToolCallInfo>> toolCallsBufferThreadLocal = ThreadLocal.withInitial(java.util.ArrayList::new);
 
     public LlmServiceImpl(OpenRouterConfig openRouterConfig,
                           RedissonClient redissonClient,
                           RemoteRegistryStore remoteRegistryStore,
                           UploadUtil uploadUtil,
-                          RedisUtils redisUtils) {
+                          RedisUtils redisUtils,
+                          SkillRegistry skillRegistry,
+                          ToolCallExecutor toolCallExecutor,
+                          MemoryService memoryService) {
         this.openRouterConfig = openRouterConfig;
         this.redissonClient = redissonClient;
         this.remoteRegistryStore = remoteRegistryStore;
         this.uploadUtil = uploadUtil;
         this.redisUtils = redisUtils;
+        this.skillRegistry = skillRegistry;
+        this.toolCallExecutor = toolCallExecutor;
+        this.memoryService = memoryService;
 
         Integer connectTimeout = openRouterConfig.getConnectTimeout();
         Integer readTimeout = openRouterConfig.getReadTimeout();
@@ -325,7 +339,7 @@ public class LlmServiceImpl implements LlmService {
 		// 通过 token 获取用户 ID，同时校验 token 有效性
 		Long currentUserId = com.cn.common.utils.UserUtils.getLoginIdByToken(token);
 		
-		// 验证sessionId是否属于当前用户
+		// 验证sessionId是否属于当前用户，同时建立会话归属
 		String sessionOwnerKey = "chat:session:owner:" + sessionId;
 		String sessionOwner = (String) redisUtils.getValue(sessionOwnerKey);
 		if (sessionOwner != null && !sessionOwner.equals(String.valueOf(currentUserId))) {
@@ -338,6 +352,11 @@ public class LlmServiceImpl implements LlmService {
 				emitter.completeWithError(e);
 			}
 			return emitter;
+		}
+		// 新会话或旧会话无归属记录时，建立会话归属
+		if (sessionOwner == null) {
+			redisUtils.setValueTimeout(sessionOwnerKey, String.valueOf(currentUserId),
+					openRouterConfig.getChat().getSessionTtlSeconds());
 		}
 
 		SseEmitter emitter = new SseEmitter(Duration.ofMinutes(10).toMillis());
@@ -424,6 +443,17 @@ public class LlmServiceImpl implements LlmService {
 					truncated = onlyLastUser;
 				}
 
+					// 注入用户记忆(短期+长期)到 messages 头部
+					if (memoryService != null && currentUserId != null) {
+						String memoryPrompt = memoryService.buildMemoryPrompt(currentUserId, null);
+						if (memoryPrompt != null && !memoryPrompt.isEmpty()) {
+							java.util.Map<String, Object> systemMsg = new java.util.HashMap<>();
+							systemMsg.put("role", "system");
+							systemMsg.put("content", memoryPrompt);
+							truncated.add(0, systemMsg);
+							log.info("已注入记忆prompt, 当前用户: {}", currentUserId);
+						}
+					}
 				Map<String, Object> requestBody = new HashMap<>();
 				requestBody.put("model", slug);
 				requestBody.put("messages", truncated);
@@ -461,6 +491,10 @@ public class LlmServiceImpl implements LlmService {
 				}
 				if (!plugins.isEmpty()) {
 					requestBody.put("plugins", plugins);
+				}
+				// 注入 Skills 工具定义（独立于插件）
+				if (skillRegistry != null && skillRegistry.count() > 0) {
+					requestBody.put("tools", ToolDefinition.toToolsList(skillRegistry.getAllSkills()));
 				}
 				log.info("requestBody: {}", requestBody);
 				System.out.println(requestBody);
@@ -527,14 +561,30 @@ public class LlmServiceImpl implements LlmService {
 										emitter.completeWithError(e);
 									}
 								},
-								() -> {
-									log.info("OpenRouter API 响应完成");
-									// 清理缓冲区
-									String assistantText = contentBufferThreadLocal.get().toString();
-									String reasoningText = reasoningBufferThreadLocal.get().toString();
-									bufferThreadLocal.remove();
-									contentBufferThreadLocal.remove();
-									reasoningBufferThreadLocal.remove();
+					() -> {
+						log.info("OpenRouter API 响应完成");
+						// 获取本轮累积的 tool_calls
+						java.util.List<ToolCallExecutor.ToolCallInfo> toolCalls = toolCallsBufferThreadLocal.get();
+						// 如果本轮有 tool_calls，执行工具并调用第二轮
+						if (toolCalls != null && !toolCalls.isEmpty()) {
+							handleToolCallsAndContinue(sessionId, slug, toolCalls, emitter,
+									currentUserId, messages, budget);
+							// 清理所有 ThreadLocal
+							bufferThreadLocal.remove();
+							contentBufferThreadLocal.remove();
+							reasoningBufferThreadLocal.remove();
+							toolCallsBufferThreadLocal.remove();
+							imagesBufferThreadLocal.remove();
+							citationsBufferThreadLocal.remove();
+							imagePlaceholderCountThreadLocal.remove();
+							return;
+						}
+						// 清理缓冲区
+						String assistantText = contentBufferThreadLocal.get().toString();
+						String reasoningText = reasoningBufferThreadLocal.get().toString();
+						bufferThreadLocal.remove();
+						contentBufferThreadLocal.remove();
+						reasoningBufferThreadLocal.remove();
 									// 入库助手消息（文本+图片）
 									java.util.List<java.util.Map<String, Object>> content = new java.util.ArrayList<>();
 									if (!assistantText.isEmpty()) {
@@ -561,6 +611,12 @@ public class LlmServiceImpl implements LlmService {
 									// 保存助手回复到Redis
 									addAssistantMessage(sessionId, com.alibaba.fastjson2.JSON.toJSONString(content));
 									
+									// 异步提取记忆：从对话中识别用户偏好和关键事实
+									if (memoryService != null && currentUserId != null) {
+										String lastUserMsg = getLastUserMessage(messages);
+										memoryService.extractAndRemember(currentUserId, sessionId, lastUserMsg, assistantText);
+									}
+
 									// 统计：API调用成功
 									recordApiCall(slug);
 									
@@ -767,6 +823,40 @@ public class LlmServiceImpl implements LlmService {
                                 if (!newCitations.isEmpty()) {
                                     citationsBufferThreadLocal.get().addAll(newCitations);
                                     emitter.send(SseEmitter.event().name("citations").data(newCitations));
+                                }
+                                // 解析增量 tool_calls（累积到 buffer + 发送 SSE）
+                                if (delta != null && delta.containsKey("tool_calls")) {
+                                    JSONArray toolCallsArr = delta.getJSONArray("tool_calls");
+                                    if (toolCallsArr != null && !toolCallsArr.isEmpty()) {
+                                        java.util.List<ToolCallExecutor.ToolCallInfo> tcBuffer = toolCallsBufferThreadLocal.get();
+                                        for (int ti = 0; ti < toolCallsArr.size(); ti++) {
+                                            JSONObject tcDelta = toolCallsArr.getJSONObject(ti);
+                                            if (tcDelta == null) continue;
+                                            Integer tcIndex = tcDelta.getInteger("index");
+                                            if (tcIndex == null) tcIndex = 0;
+                                            // 确保 buffer 容量够
+                                            while (tcBuffer.size() <= tcIndex) {
+                                                tcBuffer.add(new ToolCallExecutor.ToolCallInfo());
+                                            }
+                                            ToolCallExecutor.ToolCallInfo info = tcBuffer.get(tcIndex);
+                                            String tcId = tcDelta.getString("id");
+                                            if (tcId != null) info.setId(tcId);
+                                            JSONObject tcFunc = tcDelta.getJSONObject("function");
+                                            if (tcFunc != null) {
+                                                String tcName = tcFunc.getString("name");
+                                                if (tcName != null && !tcName.isEmpty()) {
+                                                    info.setName(tcName);
+                                                    emitter.send(SseEmitter.event().name("tool_call")
+                                                            .data(java.util.Map.of("tool_name", tcName, "status", "calling")));
+                                                }
+                                                String tcArgs = tcFunc.getString("arguments");
+                                                if (tcArgs != null) {
+                                                    String existing = info.getArguments();
+                                                    info.setArguments((existing != null ? existing : "") + tcArgs);
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -1139,9 +1229,23 @@ public class LlmServiceImpl implements LlmService {
             if (!locked && !force) {
                 throw new LlmException("会话正在处理中，请稍后再试");
             }
+            // 获取会话所属用户（用于清除记忆）
+            String sessionOwnerKey = "chat:session:owner:" + sessionId;
+            String sessionOwner = (String) redisUtils.getValue(sessionOwnerKey);
+            Long userId = null;
+            if (sessionOwner != null && !sessionOwner.isEmpty()) {
+                try { userId = Long.parseLong(sessionOwner); } catch (NumberFormatException ignored) {}
+            }
+
             // 执行删除Redis中的会话数据
             String sessionKey = "chat:" + sessionId;
             redisUtils.delKey(sessionKey);
+            redisUtils.delKey(sessionOwnerKey);
+
+            // 同步清除该会话关联的所有记忆
+            if (memoryService != null && userId != null) {
+                memoryService.deleteBySessionId(userId, sessionId);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new LlmException("删除会话被中断");
@@ -1164,10 +1268,14 @@ public class LlmServiceImpl implements LlmService {
             for (int i = messageStrings.size() - 1; i >= 0; i--) {
                 String messageStr = (String) messageStrings.get(i);
                 JSONObject messageObj = JSON.parseObject(messageStr);
-                
+
+                // 完整保留所有字段（role/content/tool_calls/tool_call_id等），只去掉内部timestamp
                 Map<String, Object> message = new HashMap<>();
-                message.put("role", messageObj.getString("role"));
-                message.put("content", messageObj.get("content"));
+                messageObj.forEach((key, value) -> {
+                    if (!"timestamp".equals(key)) {
+                        message.put(key, value);
+                    }
+                });
                 messages.add(message);
             }
         }
@@ -1236,4 +1344,164 @@ public class LlmServiceImpl implements LlmService {
             log.error("记录API调用统计失败", e);
         }
     }
+
+    /**
+     * 获取消息列表中最后一条用户消息
+     */
+    private String getLastUserMessage(List<Map<String, Object>> messages) {
+        if (messages == null || messages.isEmpty()) return null;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Map<String, Object> msg = messages.get(i);
+            if ("user".equals(msg.get("role"))) {
+                Object content = msg.get("content");
+                if (content instanceof String) {
+                    return (String) content;
+                } else if (content instanceof List) {
+                    // 多模态消息，提取 text 部分
+                    for (Object part : (List<?>) content) {
+                        if (part instanceof Map) {
+                            Map<?, ?> partMap = (Map<?, ?>) part;
+                            if ("text".equals(partMap.get("type")) && partMap.get("text") != null) {
+                                return partMap.get("text").toString();
+                            }
+                        }
+                    }
+                }
+                return content != null ? content.toString() : null;
+            }
+        }
+        return null;
+    }
+
+	/**
+	 * 处理 tool_calls 并继续对话（第二轮同步调用获取最终回复）
+	 */
+	private void handleToolCallsAndContinue(String sessionId, String slug,
+			java.util.List<ToolCallExecutor.ToolCallInfo> toolCalls,
+			org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter,
+			Long currentUserId, java.util.List<java.util.Map<String, Object>> messages,
+			int budget) {
+		try {
+			// 1. 执行所有工具
+			java.util.List<com.cn.llm.skills.dto.ToolCallResult> results = toolCallExecutor.executeAll(toolCalls);
+			log.info("工具执行完成: {} 个工具", results.size());
+			
+			// 2. 发送 tool_result SSE 事件
+			try {
+				emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+						.name("tool_result").data(results));
+			} catch (java.io.IOException e) {
+				log.error("发送 tool_result 失败", e);
+			}
+			
+			// 3. 保存 assistant tool_calls 消息到 Redis
+			addRawMessage(sessionId, toolCallExecutor.buildAssistantToolCallMessage(toolCalls));
+			
+			// 4. 保存 tool 结果消息到 Redis
+			for (java.util.Map<String, Object> toolMsg : toolCallExecutor.buildToolMessages(results)) {
+				addRawMessage(sessionId, toolMsg);
+			}
+			
+			// 5. 获取更新后的消息列表，构建第二轮请求（不带 tools）
+			java.util.List<java.util.Map<String, Object>> updatedMsgs = getChatMessages(sessionId, 40);
+			java.util.List<java.util.Map<String, Object>> finalMsgs = truncateMessagesToBudget(updatedMsgs, budget);
+			
+			java.util.Map<String, Object> requestBody2 = new java.util.HashMap<>();
+			requestBody2.put("model", slug);
+			requestBody2.put("messages", finalMsgs);
+			requestBody2.put("stream", false);
+			
+			log.info("第二轮 tool call 请求: {}", com.alibaba.fastjson2.JSON.toJSONString(requestBody2));
+			
+			// 6. 异步调用 API 获取最终回复（Reactor 线程中不能 block）
+			webClient.post()
+					.uri("/chat/completions")
+					.body(org.springframework.web.reactive.function.BodyInserters.fromValue(requestBody2))
+					.retrieve()
+					.bodyToMono(String.class)
+					.subscribe(
+						responseJson -> {
+							log.info("第二轮 API 响应: {}", responseJson);
+							try {
+								// 7. 解析最终回复
+								com.alibaba.fastjson2.JSONObject respObj = com.alibaba.fastjson2.JSON.parseObject(responseJson);
+								String finalContent = null;
+								if (respObj != null) {
+									com.alibaba.fastjson2.JSONArray choices = respObj.getJSONArray("choices");
+									if (choices != null && !choices.isEmpty()) {
+										com.alibaba.fastjson2.JSONObject msg = choices.getJSONObject(0).getJSONObject("message");
+										if (msg != null) {
+											finalContent = msg.getString("content");
+										}
+									}
+								}
+								if (finalContent == null) finalContent = "抱歉，处理请求时出现错误";
+								// 8. 发送最终回复 SSE 事件
+								emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+										.name("message").data(java.util.Map.of("content", finalContent)));
+								// 9. 保存最终助手回复 + 记忆提取
+								java.util.List<java.util.Map<String, Object>> content = new java.util.ArrayList<>();
+								java.util.Map<String, Object> text = new java.util.HashMap<>();
+								text.put("type", "text");
+								text.put("text", finalContent);
+								content.add(text);
+								addAssistantMessage(sessionId, com.alibaba.fastjson2.JSON.toJSONString(content));
+								if (memoryService != null && currentUserId != null) {
+									String lastUserMsg = getLastUserMessage(messages);
+									memoryService.extractAndRemember(currentUserId, sessionId, lastUserMsg, finalContent);
+								}
+								recordApiCall(slug);
+								// 10. 发送完成事件
+								java.util.Map<String, Object> finalPayload = new java.util.HashMap<>();
+								finalPayload.put("content", finalContent);
+								finalPayload.put("reasoning_content", "");
+								finalPayload.put("images", java.util.Collections.emptyList());
+								finalPayload.put("citations", java.util.Collections.emptyList());
+								emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+										.name("done").data(finalPayload));
+								emitter.complete();
+							} catch (Exception e) {
+								log.error("处理第二轮 API 响应失败", e);
+								try {
+									emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+											.name("error").data("处理响应失败: " + e.getMessage()));
+									emitter.complete();
+								} catch (java.io.IOException ie) {
+									emitter.completeWithError(ie);
+								}
+							}
+						},
+						error -> {
+							log.error("第二轮 API 调用失败", error);
+							try {
+								emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+										.name("error").data("工具调用后请求失败: " + error.getMessage()));
+								emitter.complete();
+							} catch (java.io.IOException ie) {
+								emitter.completeWithError(ie);
+							}
+						}
+					);
+			} catch (Exception e) {
+				log.error("处理 tool_calls 失败", e);
+				try {
+					emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+							.name("error").data("工具调用失败: " + e.getMessage()));
+					emitter.complete();
+				} catch (java.io.IOException ie) {
+					emitter.completeWithError(ie);
+				}
+			}
+	}
+
+	/**
+	 * 保存原始消息到 Redis 会话列表
+	 */
+	private void addRawMessage(String sessionId, java.util.Map<String, Object> message) {
+		String sessionKey = "chat:" + sessionId;
+		message.put("timestamp", System.currentTimeMillis());
+		String messageJson = com.alibaba.fastjson2.JSON.toJSONString(message);
+		redisUtils.listPush(sessionKey, messageJson);
+		redisUtils.expire(sessionKey, openRouterConfig.getChat().getSessionTtlSeconds());
+	}
 } 
